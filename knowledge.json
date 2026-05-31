@@ -1,0 +1,86 @@
+[
+  {
+    "id": "gpu-memory-hierarchy",
+    "title": "GPU Memory Hierarchy",
+    "category": "fundamentals",
+    "source": "baseline",
+    "content": "Global memory: ~900 GB/s on A100, ~3.35 TB/s on H100. High latency (400-600 cycles). Shared memory: ~19 TB/s on A100. Low latency (20-30 cycles). Registers: fastest, zero latency. L1 cache: 192KB per SM on A100. L2 cache: 40MB on A100, 50MB on H100. Optimization priority: minimize global memory accesses, maximize shared memory and register reuse."
+  },
+  {
+    "id": "shared-memory-tiling",
+    "title": "Shared Memory Tiling for GEMM",
+    "category": "technique",
+    "source": "baseline",
+    "content": "Load tiles of A and B into shared memory. Each thread block computes a tile of C. Tile sizes: 32x32 is baseline, 64x64 or 128x128 for higher arithmetic intensity. Must sync threads after loading (syncthreads). Watch for bank conflicts: 32 banks, stride access patterns cause conflicts. Use padding (e.g., float tile[32][33]) to avoid bank conflicts."
+  },
+  {
+    "id": "cublas-optimization",
+    "title": "cuBLAS SGEMM Optimization",
+    "category": "technique",
+    "source": "baseline",
+    "content": "cuBLAS is column-major. For row-major C = A*B, swap A and B: cublasSgemm(handle, N, N, n, n, n, alpha, B, n, A, n, beta, C, n). Enable TF32 with cublasSetMathMode(handle, CUBLAS_TF32_TENSOR_OP_MATH) for ~2x speedup on A100/H100 with minimal precision loss. Use cublasGemmEx with CUBLAS_COMPUTE_32F_FAST_16F for FP16 tensor cores accumulating in FP32. Pre-allocate workspace with cublasSetWorkspace for better algorithm selection."
+  },
+  {
+    "id": "tensor-cores",
+    "title": "Tensor Core Usage",
+    "category": "technique",
+    "source": "baseline",
+    "content": "A100: 3rd gen tensor cores, 312 TFLOPS FP32 with TF32, 624 TFLOPS FP16. H100: 4th gen, 989 TFLOPS with TF32. WMMA API: wmma::fragment for 16x16x16 tiles. Minimum precision: TF32 (19-bit mantissa, good for most ML). FP16 tensor cores: 2x faster but may lose precision. cuBLAS automatically uses tensor cores when math mode is set. Custom kernels need explicit WMMA or MMA PTX instructions."
+  },
+  {
+    "id": "memory-coalescing",
+    "title": "Memory Coalescing Patterns",
+    "category": "technique",
+    "source": "baseline",
+    "content": "Global memory transactions are 128 bytes (32 floats). Adjacent threads must access adjacent memory for coalescing. Row-major matrix: threads in x-dimension should access columns. Stride-1 access is coalesced, stride-N is not. For matrix transpose: use shared memory as staging area. Vectorized loads (float4) can improve bandwidth utilization by 2-4x."
+  },
+  {
+    "id": "occupancy",
+    "title": "Occupancy and Launch Configuration",
+    "category": "fundamentals",
+    "source": "baseline",
+    "content": "A100: 108 SMs, 2048 threads/SM, 65536 registers/SM, 164KB shared memory/SM. Occupancy = active warps / max warps per SM. Higher occupancy hides latency but isn't always better. Register pressure reduces occupancy: 32 regs/thread = 100% occupancy, 64 regs = 50%. Use __launch_bounds__(maxThreads, minBlocks) to control register allocation. cudaOccupancyMaxPotentialBlockSize for auto-tuning block size."
+  },
+  {
+    "id": "cuda-graphs",
+    "title": "CUDA Graph Optimization",
+    "category": "technique",
+    "source": "baseline",
+    "content": "CUDA graphs capture a sequence of GPU operations and replay them with minimal CPU overhead. Eliminates kernel launch latency (~5-10us per launch). Best for repeated identical operations (like GEMM in inference). Capture with cudaStreamBeginCapture/EndCapture. Instantiate once with cudaGraphInstantiate, replay with cudaGraphLaunch. Cannot capture operations that allocate memory. Pre-allocate everything before capture."
+  },
+  {
+    "id": "roofline-model",
+    "title": "Roofline Model for Bottleneck Analysis",
+    "category": "fundamentals",
+    "source": "baseline",
+    "content": "Arithmetic intensity = FLOPs / bytes transferred. Ridge point: peak compute / peak bandwidth. A100: 156 FLOPs/byte (FP32), H100: 295 FLOPs/byte (BF16). Below ridge point: memory-bound, optimize memory access. Above ridge point: compute-bound, optimize compute. GEMM at large N is compute-bound (2N^3 FLOPs, 3N^2 bytes). Softmax is memory-bound (few FLOPs, many loads/stores)."
+  },
+  {
+    "id": "warp-primitives",
+    "title": "Warp-Level Primitives",
+    "category": "technique",
+    "source": "baseline",
+    "content": "Warp = 32 threads executing in lockstep. __shfl_down_sync: shift values between lanes, useful for reductions. __shfl_xor_sync: butterfly reduction pattern. __ballot_sync: vote across warp, returns bitmask. __reduce_add_sync: hardware warp-level reduction (SM 80+). Warp reductions avoid shared memory entirely. Use for small reductions (sum, max, min) within a warp."
+  },
+  {
+    "id": "kernel-fusion",
+    "title": "Kernel Fusion",
+    "category": "technique",
+    "source": "baseline",
+    "content": "Fusing multiple operations into one kernel eliminates intermediate global memory reads/writes. Conv2D + ReLU + HardSwish: instead of 3 kernels with 3 global memory round-trips, one kernel reads input once and writes output once. Reduces memory bandwidth requirement by 2-3x. Trade-off: fused kernels are more complex and harder to optimize individually. Triton makes fusion easier with its block-level programming model."
+  },
+  {
+    "id": "triton-optimization",
+    "title": "Triton Kernel Optimization",
+    "category": "technique",
+    "source": "baseline",
+    "content": "Triton automates shared memory management and thread scheduling. Key tuning parameters: BLOCK_M, BLOCK_N, BLOCK_K (tile sizes), num_stages (software pipelining depth), num_warps (warps per block). Use @triton.autotune to search over configurations. tl.load/tl.store with mask for boundary handling. tl.dot for matrix multiply (uses tensor cores automatically). Larger blocks = higher arithmetic intensity but lower occupancy."
+  },
+  {
+    "id": "a100-vs-h100",
+    "title": "A100 vs H100 Architecture Differences",
+    "category": "hardware",
+    "source": "baseline",
+    "content": "A100: 80GB HBM2e, 2TB/s bandwidth, 108 SMs, 312 TFLOPS TF32. H100: 80GB HBM3, 3.35TB/s bandwidth, 132 SMs, 989 TFLOPS TF32. H100 has Thread Block Clusters (new hierarchy level). H100 has TMA (Tensor Memory Accelerator) for async copies. H100 has distributed shared memory across thread blocks in a cluster. Kernels optimized for A100 may not be optimal for H100 due to different bandwidth/compute ratios."
+  }
+]
